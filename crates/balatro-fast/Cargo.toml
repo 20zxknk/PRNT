@@ -1,0 +1,17 @@
+[package]
+name = "balatro-fast"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[lib]
+name = "_fast"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+jackdaw-core = { git = "https://github.com/TylerFlar/jackdaw-balatro.git", tag = "v0.3.2" }
+jackdaw-data = { git = "https://github.com/TylerFlar/jackdaw-balatro.git", tag = "v0.3.2" }
+mimalloc = { version = "0.1.52", default-features = false }
+pyo3 = { version = "0.24", features = ["abi3-py312"] }
+rayon = "1.10"
+serde_json = { version = "1.0", features = ["float_roundtrip"] }

@@ -1,0 +1,512 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%232f6fdb' d='M12 2L4.5 12 12 22l7.5-10z'/%3E%3C/svg%3E">
+  <title>PRNT — Training Dashboard</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M12 2.5 5 12l7 9.5L19 12 12 2.5Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+        <circle cx="12" cy="12" r="2.2" fill="currentColor"/>
+      </svg>
+      <h1>PRNT</h1>
+      <span id="statusBadge" class="badge idle" title="Run training state">
+        <span class="dot"></span>
+        <span id="statusText">IDLE</span>
+      </span>
+    </div>
+
+    <nav class="view-tabs" role="tablist" aria-label="Dashboard views">
+      <button type="button" class="view-tab active" role="tab" aria-selected="true" data-view="metrics">Training Metrics</button>
+      <button type="button" class="view-tab" role="tab" aria-selected="false" data-view="watch">Watch Game</button>
+    </nav>
+
+    <div id="metricsControls" class="controls">
+      <label class="control">
+        <span class="ctrl-label">Run</span>
+        <select id="runSelect" aria-label="Select training run">
+          <option value="">Loading runs…</option>
+        </select>
+      </label>
+
+      <label class="control">
+        <span class="ctrl-label">Compare</span>
+        <select id="compareSelect" aria-label="Select comparison run">
+          <option value="">None</option>
+        </select>
+      </label>
+
+      <label class="control">
+        <span class="ctrl-label">Refresh</span>
+        <select id="refreshSelect" aria-label="Auto refresh interval">
+          <option value="3000" selected>3s</option>
+          <option value="10000">10s</option>
+          <option value="0">Paused</option>
+        </select>
+      </label>
+
+      <button id="refreshNowBtn" class="icon-btn" type="button" title="Refresh now" aria-label="Refresh now">↻</button>
+    </div>
+
+    <div class="header-meta">
+      <div id="gpuPill" class="gpu-pill" hidden title="GPU telemetry via nvidia-smi"></div>
+      <span id="pollStatus" class="poll-status">connecting…</span>
+      <button id="themeBtn" class="icon-btn" type="button" title="Cycle theme (Auto / Light / Dark)" aria-label="Toggle theme">◐</button>
+    </div>
+  </header>
+
+  <main id="metricsView" class="page">
+    <div id="emptyBanner" class="card empty-banner" hidden>
+      <h2>No training runs found</h2>
+      <p>Start a run into <code>runs/&lt;name&gt;/</code> and this page will automatically pick it up.</p>
+    </div>
+
+    <!-- Top KPI Strip -->
+    <section class="kpi-grid" aria-label="Key training indicators">
+      <article class="card kpi">
+        <div class="kpi-head">
+          <span class="kpi-label">Steps &amp; Progress</span>
+          <span id="kpiPct" class="kpi-tag mono">–</span>
+        </div>
+        <div id="kpiSteps" class="kpi-value mono">–</div>
+        <div class="progress-track" aria-hidden="true">
+          <div id="kpiProgressFill" class="progress-fill"></div>
+        </div>
+        <div id="kpiStepsSub" class="kpi-sub mono">waiting for metrics…</div>
+      </article>
+
+      <article class="card kpi">
+        <div class="kpi-head">
+          <span class="kpi-label">Throughput</span>
+          <span id="kpiUpdate" class="kpi-tag mono">–</span>
+        </div>
+        <div id="kpiSps" class="kpi-value mono">–</div>
+        <div class="split-bar" id="kpiSplitBar" aria-hidden="true" title="Rollout vs PPO update time share">
+          <div id="kpiRollFill" class="split-roll"></div>
+          <div id="kpiUpdFill" class="split-upd"></div>
+        </div>
+        <div id="kpiSpsSub" class="kpi-sub mono">roll – · upd –</div>
+      </article>
+
+      <article class="card kpi">
+        <div class="kpi-head">
+          <span class="kpi-label">Win Rate (DEV-500)</span>
+          <span id="kpiEvalTag" class="kpi-tag mono">EMA</span>
+        </div>
+        <div id="kpiWinRate" class="kpi-value mono">–</div>
+        <div id="kpiWinSub" class="kpi-sub mono">latest eval – · train –</div>
+        <div id="kpiWinCompare" class="kpi-sub-muted mono" hidden></div>
+      </article>
+
+      <article class="card kpi">
+        <div class="kpi-head">
+          <span class="kpi-label">Mean Ante &amp; Rounds</span>
+          <span class="kpi-tag">Train / Eval</span>
+        </div>
+        <div id="kpiAnte" class="kpi-value mono">–</div>
+        <div id="kpiAnteSub" class="kpi-sub mono">eval –</div>
+        <div id="kpiAnteCompare" class="kpi-sub-muted mono" hidden></div>
+      </article>
+
+      <article class="card kpi kpi-health">
+        <div class="kpi-head">
+          <span class="kpi-label">PPO Health</span>
+          <span id="healthPill" class="health-pill neutral">–</span>
+        </div>
+        <dl class="health-grid mono">
+          <div><dt>KL</dt><dd id="hKl">–</dd></div>
+          <div><dt>VF</dt><dd id="hVf">–</dd></div>
+          <div><dt>Ent T/M</dt><dd id="hEnt">–</dd></div>
+          <div><dt>Eps</dt><dd id="hEps">–</dd></div>
+        </dl>
+      </article>
+    </section>
+
+    <!-- Chart Controls Strip -->
+    <section class="toolbar" aria-label="Chart display controls">
+      <div class="toolbar-left">
+        <span class="section-title">Training Curves</span>
+        <span id="compareLegend" class="compare-legend" hidden>
+          <span class="swatch solid"></span><span id="primaryNameLbl">primary</span>
+          <span class="swatch dashed"></span><span id="compareNameLbl">compare</span>
+        </span>
+      </div>
+      <div class="toolbar-right">
+        <label class="ema-control" title="Exponential moving average smoothing for training curves">
+          <span>EMA</span>
+          <input id="emaSlider" type="range" min="0" max="0.95" step="0.05" value="0.35">
+          <span id="emaValue" class="mono">0.35</span>
+        </label>
+        <div class="seg" role="group" aria-label="X-axis mode">
+          <button type="button" class="seg-btn active" data-xaxis="step">Steps</button>
+          <button type="button" class="seg-btn" data-xaxis="update">Updates</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2x2 Interactive Charts Grid -->
+    <section class="charts-grid">
+      <!-- Chart 1: Progression -->
+      <article class="card chart-card">
+        <div class="chart-head">
+          <div>
+            <h3>Progression: Mean Ante &amp; Rounds</h3>
+            <p class="chart-sub">Train curves + periodic EMA eval markers; dashed reference at Ante 3 plateau</p>
+          </div>
+          <b id="valProgression" class="chart-readout mono">–</b>
+        </div>
+        <div id="legProgression" class="legend"></div>
+        <div class="svg-wrap tall">
+          <svg id="svgProgression" class="chart-svg"></svg>
+          <div class="tip mono"></div>
+        </div>
+      </article>
+
+      <!-- Chart 2: Win Rate -->
+      <article class="card chart-card">
+        <div class="chart-head">
+          <div>
+            <h3>Win Rate (%)</h3>
+            <p class="chart-sub">Train &amp; EMA DEV-500 win rate vs published Balatro benchmarks</p>
+          </div>
+          <div class="chart-head-right">
+            <button id="winZoomBtn" type="button" class="mini-btn" title="Toggle 0–100% scale vs auto-zoom">0–100%</button>
+            <b id="valWinRate" class="chart-readout mono">–</b>
+          </div>
+        </div>
+        <div id="legWinRate" class="legend"></div>
+        <div class="svg-wrap tall">
+          <svg id="svgWinRate" class="chart-svg"></svg>
+          <div class="tip mono"></div>
+        </div>
+      </article>
+
+      <!-- Chart 3: PPO Losses & Stability (dual stacked panes) -->
+      <article class="card chart-card split-card">
+        <div class="chart-head">
+          <div>
+            <h3>PPO Losses &amp; Stability</h3>
+            <p class="chart-sub">Value / policy loss (top) and KL / clip fraction with early-stop ticks (bottom)</p>
+          </div>
+          <b id="valPpo" class="chart-readout mono">–</b>
+        </div>
+        <div class="subpane">
+          <div class="subpane-bar">
+            <span class="subpane-title">Losses</span>
+            <div id="legPpoLoss" class="legend"></div>
+          </div>
+          <div class="svg-wrap short">
+            <svg id="svgPpoLoss" class="chart-svg"></svg>
+            <div class="tip mono"></div>
+          </div>
+        </div>
+        <div class="subpane">
+          <div class="subpane-bar">
+            <span class="subpane-title">KL &amp; Clip</span>
+            <div id="legPpoKl" class="legend"></div>
+          </div>
+          <div class="svg-wrap short">
+            <svg id="svgPpoKl" class="chart-svg"></svg>
+            <div class="tip mono"></div>
+          </div>
+        </div>
+      </article>
+
+      <!-- Chart 4: Exploration & Throughput (dual stacked panes) -->
+      <article class="card chart-card split-card">
+        <div class="chart-head">
+          <div>
+            <h3>Exploration &amp; Throughput</h3>
+            <p class="chart-sub">Tactical / macro entropy &amp; episode count to spot stalls (top); SPS &amp; step timing (bottom)</p>
+          </div>
+          <b id="valExplore" class="chart-readout mono">–</b>
+        </div>
+        <div class="subpane">
+          <div class="subpane-bar">
+            <span class="subpane-title">Entropy &amp; Episodes</span>
+            <div id="legExplore" class="legend"></div>
+          </div>
+          <div class="svg-wrap short">
+            <svg id="svgExplore" class="chart-svg"></svg>
+            <div class="tip mono"></div>
+          </div>
+        </div>
+        <div class="subpane">
+          <div class="subpane-bar">
+            <span class="subpane-title">Throughput &amp; Timing</span>
+            <div id="legThroughput" class="legend"></div>
+          </div>
+          <div class="svg-wrap short">
+            <svg id="svgThroughput" class="chart-svg"></svg>
+            <div class="tip mono"></div>
+          </div>
+        </div>
+      </article>
+    </section>
+
+    <!-- Collapsible Run Config & Latest Metrics Table -->
+    <details id="detailsPanel" class="card details-panel">
+      <summary class="details-summary">
+        <span class="details-title">Run Config &amp; Latest Metrics</span>
+        <span id="detailsHint" class="details-hint mono">click to expand</span>
+      </summary>
+      <div class="details-body">
+        <div class="details-section">
+          <h4>Configuration <span id="configDiffNote" class="diff-note" hidden>· highlighted rows differ from compare run</span></h4>
+          <dl id="configGrid" class="config-grid mono"></dl>
+        </div>
+        <div class="details-section">
+          <h4>Latest 20 Updates</h4>
+          <div class="table-scroll">
+            <table class="metrics-table mono">
+              <thead>
+                <tr>
+                  <th>Upd</th>
+                  <th>Step</th>
+                  <th>SPS</th>
+                  <th>Roll / Upd</th>
+                  <th>Eps</th>
+                  <th>Ante</th>
+                  <th>Rounds</th>
+                  <th>Win%</th>
+                  <th>Eval Win%</th>
+                  <th>VF</th>
+                  <th>PG</th>
+                  <th>KL</th>
+                  <th>Clip%</th>
+                  <th>Ent T/M</th>
+                </tr>
+              </thead>
+              <tbody id="metricsTbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </details>
+  </main>
+
+  <!-- Watch Game View -->
+  <main id="watchView" class="page watch-page" hidden>
+    <!-- Watch Control Bar -->
+    <section class="card watch-controls" aria-label="Watch game controls">
+      <div class="watch-ctrl-group">
+        <label class="control">
+          <span class="ctrl-label">Model</span>
+          <select id="watchCkptSelect" aria-label="Select checkpoint">
+            <option value="">Random baseline</option>
+          </select>
+        </label>
+
+        <label class="control">
+          <span class="ctrl-label">Deck</span>
+          <select id="watchDeckSelect" aria-label="Select deck">
+            <option value="b_red">Red Deck</option>
+          </select>
+        </label>
+
+        <label class="control">
+          <span class="ctrl-label">Stake</span>
+          <select id="watchStakeSelect" aria-label="Select stake">
+            <option value="1">1 · White</option>
+          </select>
+        </label>
+
+        <label class="control">
+          <span class="ctrl-label">Seed</span>
+          <input id="watchSeedInput" class="seed-input mono" type="text" maxlength="8" placeholder="Random" aria-label="Run seed">
+        </label>
+
+        <select id="watchDevSeedSelect" class="dev-seed-select mono" aria-label="Pick DEV-500 seed" title="Quick pick a DEV-500 seed">
+          <option value="">DEV-500…</option>
+        </select>
+
+        <div class="seg" role="group" aria-label="Action sampling mode">
+          <button type="button" class="seg-btn active" data-watch-greedy="1" title="Deterministic argmax">Greedy</button>
+          <button type="button" class="seg-btn" data-watch-greedy="0" title="Sample from policy probabilities">Sample</button>
+        </div>
+      </div>
+
+      <div class="watch-ctrl-group watch-playback">
+        <button id="watchNewRunBtn" type="button" class="btn-primary">New Run</button>
+        <button id="watchStepBtn" type="button" disabled title="Advance one decision (Space = Play/Pause, S = Step)">Step</button>
+        <button id="watchPlayBtn" type="button" disabled>▶ Play</button>
+        <div class="seg" role="group" aria-label="Playback speed">
+          <button type="button" class="seg-btn active" data-watch-speed="1">1x</button>
+          <button type="button" class="seg-btn" data-watch-speed="3">3x</button>
+          <button type="button" class="seg-btn" data-watch-speed="8">8x</button>
+        </div>
+        <span id="watchStatusText" class="watch-status mono">ready</span>
+      </div>
+    </section>
+
+    <div id="watchErrorBanner" class="card watch-error" hidden></div>
+
+    <!-- 3-Column Balatro Table Workspace -->
+    <section class="watch-layout" aria-label="Interactive Balatro table">
+      <!-- Left Balatro HUD Sidebar -->
+      <aside class="balatro-hud">
+        <div id="hudBlindBox" class="hud-blind">
+          <div class="hud-blind-top">
+            <span id="hudBlindSlot" class="hud-slot-pill">SMALL BLIND</span>
+            <span id="hudBossTag" class="hud-boss-badge" hidden>BOSS</span>
+          </div>
+          <div id="hudBlindName" class="hud-blind-name">Small Blind</div>
+          <div id="hudBlindDebuff" class="hud-blind-debuff" hidden></div>
+          <div id="hudRunMeta" class="hud-run-meta mono">Red Deck · White Stake · –</div>
+        </div>
+
+        <div class="hud-score-box">
+          <div class="hud-score-row">
+            <span class="hud-lbl">Score Target</span>
+            <span id="hudTargetChips" class="hud-target mono">300</span>
+          </div>
+          <div class="hud-score-row">
+            <span class="hud-lbl">Round Score</span>
+            <span id="hudCurrentChips" class="hud-current mono">0</span>
+          </div>
+          <div class="hud-progress-track">
+            <div id="hudScoreFill" class="hud-progress-fill"></div>
+          </div>
+          <div class="hud-score-foot mono">
+            <span id="hudScorePct">0%</span>
+            <span id="hudPhaseBadge" class="hud-phase-pill">BLIND SELECT</span>
+          </div>
+        </div>
+
+        <div class="hud-hand-box">
+          <div class="hud-hand-title">
+            <span class="hud-lbl">Last Hand</span>
+            <span id="hudLastHandType" class="hud-hand-name">–</span>
+          </div>
+          <div class="hud-score-eq mono">
+            <span id="hudLastChips" class="eq-chips">0</span>
+            <span class="eq-x">×</span>
+            <span id="hudLastMult" class="eq-mult">0</span>
+            <span class="eq-eq">=</span>
+            <span id="hudLastTotal" class="eq-total">0</span>
+          </div>
+        </div>
+
+        <div class="hud-counters">
+          <div class="hud-counter blue">
+            <span class="hc-lbl">Hands</span>
+            <span id="hudHands" class="hc-val mono">4</span>
+          </div>
+          <div class="hud-counter red">
+            <span class="hc-lbl">Discards</span>
+            <span id="hudDiscards" class="hc-val mono">4</span>
+          </div>
+          <div class="hud-counter gold wide">
+            <span class="hc-lbl">Dollars</span>
+            <span id="hudDollars" class="hc-val mono">$4</span>
+          </div>
+          <div class="hud-counter slate">
+            <span class="hc-lbl">Ante</span>
+            <span id="hudAnte" class="hc-val mono">1 / 8</span>
+          </div>
+          <div class="hud-counter slate">
+            <span class="hc-lbl">Round</span>
+            <span id="hudRound" class="hc-val mono">0</span>
+          </div>
+        </div>
+
+        <div class="hud-foot mono">
+          <span>Deck: <b id="hudDeckCount">52 / 52</b></span>
+          <span>Step: <b id="hudStepCount">0</b></span>
+        </div>
+        <div id="hudTagsWrap" class="hud-tags" hidden></div>
+      </aside>
+
+      <!-- Center Balatro Felt Table -->
+      <div class="balatro-table">
+        <!-- Top Zone: Jokers + Consumables -->
+        <div class="table-top-row">
+          <div class="table-zone jokers-zone">
+            <div class="zone-head">
+              <span>Jokers</span>
+              <span id="jokerCount" class="mono">0 / 5</span>
+            </div>
+            <div id="jokersTray" class="card-tray jokers-tray">
+              <div class="tray-empty">No jokers yet</div>
+            </div>
+          </div>
+
+          <div class="table-zone consumables-zone">
+            <div class="zone-head">
+              <span>Consumables</span>
+              <span id="consCount" class="mono">0 / 2</span>
+            </div>
+            <div id="consTray" class="card-tray cons-tray">
+              <div class="tray-empty">Empty</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Middle Stage: Phase-Adaptive (Blind Select / Shop / Pack / Played Hand / Game Over) -->
+        <div id="tableMiddleStage" class="table-stage">
+          <div class="stage-empty">Click <b>New Run</b> to launch an AI Balatro session.</div>
+        </div>
+
+        <!-- Bottom Zone: Hand of Playing Cards -->
+        <div class="table-zone hand-zone">
+          <div class="zone-head">
+            <span>Hand</span>
+            <span id="handHint" class="hand-hint"></span>
+            <span id="handCount" class="mono">0 / 8</span>
+          </div>
+          <div id="handTray" class="hand-tray">
+            <div class="tray-empty">No cards in hand</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right "AI Brain" Panel -->
+      <aside class="card ai-brain">
+        <div class="brain-section">
+          <div class="brain-head">
+            <span class="section-title">AI Brain</span>
+            <span id="brainModelTag" class="brain-model-tag mono">–</span>
+          </div>
+          <div id="brainLastAction" class="last-action-pill empty">No move yet</div>
+          <div class="val-grid mono">
+            <div class="val-box">
+              <span class="val-lbl">V_tactical</span>
+              <span id="brainVTac" class="val-num">–</span>
+            </div>
+            <div class="val-box">
+              <span class="val-lbl">V_macro</span>
+              <span id="brainVMac" class="val-num">–</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="brain-section">
+          <div class="brain-head">
+            <span class="section-title">Top-5 Legal Actions</span>
+            <span class="brain-hint">hover to preview cards</span>
+          </div>
+          <div id="brainTopActions" class="top-actions-list">
+            <div class="tray-empty dark-muted">Start a run to inspect policy logits</div>
+          </div>
+        </div>
+
+        <div class="brain-section brain-log-section">
+          <div class="brain-head">
+            <span class="section-title">Action Log</span>
+            <span id="brainLogCount" class="mono brain-hint">0 moves</span>
+          </div>
+          <ol id="brainActionLog" class="action-log mono"></ol>
+        </div>
+      </aside>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+  <script src="/static/watch.js"></script>
+</body>
+</html>

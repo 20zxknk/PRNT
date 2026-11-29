@@ -1,0 +1,56 @@
+[project]
+name = "prnt"
+version = "0.1.0"
+description = "A pure reinforcement-learning agent for Balatro: Rust vectorized env + PyTorch PPO"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.12"
+dependencies = [
+    "jackdaw",
+    "numpy>=2.0",
+    "torch>=2.6",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "ruff>=0.9",
+]
+
+[build-system]
+requires = ["maturin>=1.8,<2"]
+build-backend = "maturin"
+
+[tool.maturin]
+manifest-path = "crates/balatro-fast/Cargo.toml"
+python-source = "src"
+module-name = "prnt._fast"
+features = ["pyo3/extension-module"]
+profile = "release"
+
+[tool.uv]
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "Cargo.toml" },
+    { file = "Cargo.lock" },
+    { file = "crates/**/Cargo.toml" },
+    { file = "crates/**/*.rs" },
+]
+
+[tool.uv.sources]
+jackdaw = { git = "https://github.com/TylerFlar/jackdaw-balatro.git", tag = "v0.3.2" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["-v", "--tb=short"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP"]
+
+[project.urls]
+Repository = "https://github.com/njiedev/PRNT"

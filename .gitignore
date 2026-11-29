@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+dist/
+build/
+*.egg-info/
+
+# Rust
+target/
+
+# Compiled extension (built by `uv sync` / maturin)
+*.so
+*.pyd
+*.dylib
+*.dll
+
+# Training runs, checkpoints and rendered media
+runs/
+checkpoints/
+demos/
+wandb/
+*.pt
+*.pth
+*.safetensors
+*.npy
+*.npz
+*.mp4
