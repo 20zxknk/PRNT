@@ -5,8 +5,12 @@
 //!    features stay zero except `contains_face_down = 1.0`.
 //! 2. `RollBound::Low` and `RollBound::High` never read from the run's PRNG for chance checks,
 //!    and we run on a reusable scratch clone so the live `Game` state is never mutated.
+//! 3. Face-down HELD cards are removed from the scratch hand before scoring, so held-card
+//!    effects (Steel, Baron, Shoot the Moon, Raised Fist, Blackboard, Mime...) cannot reveal
+//!    their identity through the preview score.
 
 use jackdaw_core::action::Action;
+use jackdaw_core::area::AreaId;
 use jackdaw_core::card::Facing;
 use jackdaw_core::game::Game;
 use jackdaw_core::hand_eval::HandType;
@@ -80,6 +84,20 @@ pub fn compute_play_previews(
         }
     }
 
+    // Any face-down card anywhere in hand (also beyond the window) must be hidden from scoring.
+    // Scratch-hand positions after removing them: `remap[i]` for face-up card `i`.
+    let any_face_down = hand.iter().any(|c| c.facing == Facing::Back);
+    let mut remap = [0usize; HAND_WINDOW];
+    {
+        let mut k = 0usize;
+        for i in 0..n_hand {
+            remap[i] = k;
+            if hand[i].facing != Facing::Back {
+                k += 1;
+            }
+        }
+    }
+
     let forced_bit: u16 = match forced_card {
         Some(f) if f < HAND_WINDOW => 1u16 << f,
         Some(_) => return, // Forced card is outside window; no window play is legal.
@@ -116,11 +134,21 @@ pub fn compute_play_previews(
 
         sel_buf.clear();
         for &c in &entry.cards[..usize::from(entry.len)] {
-            sel_buf.push(usize::from(c));
+            let c = usize::from(c);
+            sel_buf.push(if any_face_down { remap[c] } else { c });
         }
+        let prep = |scratch: &mut Game| {
+            scratch.clone_from(game);
+            if any_face_down {
+                scratch
+                    .gs
+                    .areas
+                    .retain(AreaId::Hand, |c| c.facing != Facing::Back);
+            }
+        };
 
         // Low roll bound (deterministic floor, zero RNG reads).
-        scratch.clone_from(game);
+        prep(scratch);
         scratch.set_roll_bound(Some(RollBound::Low));
         let action = Action::PlayHand(sel_buf.clone());
         if scratch.step_in_place(&action).is_err() {
@@ -137,7 +165,7 @@ pub fn compute_play_previews(
         let debuffed_play = if ls_lo.debuffed { 1.0 } else { 0.0 };
 
         let score_hi = if check_high {
-            scratch.clone_from(game);
+            prep(scratch);
             scratch.set_roll_bound(Some(RollBound::High));
             if scratch.step_in_place(&action).is_ok() {
                 scratch
@@ -193,5 +221,59 @@ pub fn compute_play_previews(
                 };
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jackdaw_core::run::RunSpec;
+    use jackdaw_data::center_by_key;
+
+    fn selecting_hand_game() -> Game {
+        let mut g = Game::new_run(&RunSpec {
+            back: center_by_key("b_red").unwrap(),
+            stake: 1,
+            seed: "LEAKTEST".to_string(),
+            challenge: None,
+        })
+        .unwrap();
+        g.step_in_place(&Action::SelectBlind).unwrap();
+        assert_eq!(g.gs.phase, Phase::SelectingHand);
+        g
+    }
+
+    fn previews(game: &Game) -> Vec<f32> {
+        let mut scratch = game.clone();
+        let mut out = vec![0.0f32; NUM_SUBSETS * D_PREVIEW];
+        compute_play_previews(game, &mut scratch, None, false, &mut out);
+        out
+    }
+
+    /// A face-down held card's enhancement must not change any preview row.
+    #[test]
+    fn face_down_held_steel_does_not_leak() {
+        let mut plain = selecting_hand_game();
+        let last = plain.gs.areas.hand().len() - 1;
+        plain.gs.areas.get_mut(AreaId::Hand).get_mut(last).unwrap().facing = Facing::Back;
+        let mut steel = plain.clone();
+        steel
+            .gs
+            .areas
+            .get_mut(AreaId::Hand)
+            .get_mut(last)
+            .unwrap()
+            .set_ability(centers::M_STEEL, 0.0);
+
+        // Sanity: face-up, the Steel card does change scores of plays that hold it.
+        let mut steel_up = steel.clone();
+        steel_up.gs.areas.get_mut(AreaId::Hand).get_mut(last).unwrap().facing = Facing::Front;
+        let mut plain_up = plain.clone();
+        plain_up.gs.areas.get_mut(AreaId::Hand).get_mut(last).unwrap().facing = Facing::Front;
+        assert_ne!(previews(&steel_up), previews(&plain_up), "Steel should matter face up");
+
+        let (a, b) = (previews(&plain), previews(&steel));
+        assert!(a.iter().any(|&x| x > 0.0), "some face-up subsets are scored");
+        assert_eq!(a, b, "face-down held Steel leaked into previews");
     }
 }
