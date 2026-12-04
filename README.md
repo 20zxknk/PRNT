@@ -4,11 +4,11 @@
 
 <h1 align="center">PRNT</h1>
 
-<p align="center"><b>An AI that learned to play Balatro from scratch, trained on one laptop GPU.</b></p>
+<p align="center"><b>Pure reinforcement learning agent for Balatro (Rust + PyTorch).</b></p>
 
-PRNT plays the full game: all 15 decks, all 8 stakes, every Joker, card, voucher, and boss.
-It learned only by playing millions of games. There is no hand-written strategy, no helper that
-sorts Jokers for it, and no lookahead search when it plays.
+PRNT plays all 15 decks and 8 stakes (every Joker, consumable, voucher, and boss) using a
+4.4M-parameter transformer trained with PPO for 311M steps on an RTX 4060 laptop GPU (~20 hours).
+It does not use scripted heuristics, a Joker-ordering solver, or lookahead search at play time.
 
 <p align="center">
   <img src="assets/gold_stake.png" width="49%" alt="Gold Stake win rates: PRNT 17.7%, PRNT at 250M steps 16.8%, AnteZero v0.2 12.0%, LLMs untested">
@@ -17,17 +17,18 @@ sorts Jokers for it, and no lookahead search when it plays.
 
 ## Results
 
-Tested on games it never saw during training, averaged over all 15 decks:
+Evaluated on held-out seeds, averaged across all 15 decks:
 
 | Difficulty | Games played | Win rate |
 | :--- | ---: | ---: |
 | Gold Stake (hardest) | 3,000 | **17.7%** ± 1.4% |
 | White Stake (easiest) | 1,500 | **92.9%** ± 1.3% |
 
-- The previous best pure-RL agent, [AnteZero](https://github.com/namecallfilter/antezero), wins
-  12.0% on Gold Stake. PRNT beats it after about 28× less training (311M steps vs. 8.7B).
-- The model is small (4.4M parameters) and runs fine on a regular CPU.
-- It was never trained past Ante 8, but in Endless Mode it has reached Ante 12.
+- [AnteZero](https://github.com/namecallfilter/antezero) (the previous best pure-RL result across
+  all 15 decks) wins 12.0% on Gold Stake after 8.7B steps. PRNT reaches 17.7% in 311M steps (~28×
+  fewer).
+- Inference runs on CPU (4.4M parameters).
+- In Endless Mode, it has reached Ante 12 despite only being trained through Ante 8.
 
 <details>
 <summary>Gold Stake win rate by deck</summary>
@@ -58,18 +59,19 @@ Other projects measure things differently, so the charts are a rough comparison:
 
 ## How it works
 
-1. **Game simulator.** [jackdaw](https://github.com/TylerFlar/jackdaw-balatro) is an exact copy of
-   Balatro's rules written in Rust. PRNT runs hundreds of games at once on it, about 4,200 moves
-   per second.
-2. **What the AI sees.** Everything a human sees on screen: cards, Jokers, shop, money, blind.
-   It also gets the exact score of every possible hand it could play, so it doesn't have to learn
-   Balatro's scoring math from scratch.
-3. **What it can do.** Play or discard any set of cards, buy, sell, use items, skip blinds, and
-   swap Jokers left or right. It learns Joker order on its own.
-4. **The model.** A small transformer that reads every card and Joker as a separate token.
-5. **How it learns.** PPO (a standard RL algorithm). It is rewarded only for beating blinds and
-   winning the run. Decisions inside a round and decisions in the shop are scored separately, so a
-   good shop pick in Ante 1 still gets credit for a win at Ante 8.
+- **Simulator:** Wraps [jackdaw](https://github.com/TylerFlar/jackdaw-balatro) (a Rust
+  implementation of Balatro's rules) in a parallel environment running ~4,200 steps/sec across 512
+  envs.
+- **Observation:** Cards, Jokers, shop state, money, blinds, and exact score previews for legal
+  plays (with face-down cards hidden) so the policy doesn't have to memorize Balatro's scoring
+  table from scratch.
+- **Actions:** Play or discard card subsets, buy/sell/use shop and pack items, skip blinds, and
+  swap Jokers or hand cards left/right so the policy learns ordering directly.
+- **Architecture:** 4-layer Entity Transformer (`d_model=256`, 4.4M parameters) that embeds each
+  card, Joker, and shop item as a separate token.
+- **Training:** Two-timescale PPO (Muon + AdamW) rewarded for clearing blinds and winning Ante 8.
+  In-round (tactical) and shop/blind (macro) decisions use separate value heads and GAE streams so
+  early shop choices still get credit for late-ante wins.
 
 ## Getting started
 
@@ -135,7 +137,7 @@ mod. Install the mod, open Balatro, then run
 ## Project layout
 
 ```text
-crates/balatro-fast/   Rust: runs many games in parallel and encodes what the AI sees
+crates/balatro-fast/   Rust parallel environment and observation encoder
 src/prnt/
   env.py               Python interface to the Rust games
   model.py             The neural network
